@@ -5,16 +5,23 @@ from dotenv import load_dotenv
 from langchain_ollama import ChatOllama
 from deepagents import create_deep_agent
 
-from backend.agent.tools import search, send_email, delete_file
+from backend.agent.tools import (
+    search,
+    scrape,
+    send_email,
+    delete_file,
+    create_pdf,
+    create_docx,
+)
 from backend.core.hitl import INTERRUPT_ON
 
 load_dotenv()
 
 SYSTEM_PROMPT = (
     "You are a task assistant. Use your tools to help the user. "
-    "Searching and reading files are safe and run freely. "
-    "Sending email and deleting files are critical actions — they will pause for human "
-    "approval, so call them when the task needs them and let the human decide."
+    "Searching, scraping web pages, reading files, and creating PDF or Word documents are "
+    "safe and run freely. Sending email and deleting files are critical actions — they will "
+    "pause for human approval, so call them when the task needs them and let the human decide."
 )
 
 
@@ -27,7 +34,7 @@ def build_agent(checkpointer=None):
     )
     return create_deep_agent(
         model=model,
-        tools=[search, send_email, delete_file],
+        tools=[search, scrape, send_email, delete_file, create_pdf, create_docx],
         system_prompt=SYSTEM_PROMPT,
         interrupt_on=INTERRUPT_ON,
         checkpointer=checkpointer,

@@ -17,12 +17,15 @@ React UI (5173)  ──stream──►  langgraph dev (2024)  ──►  deepage
 
 | Tool | Gated? | Decisions |
 |------|--------|-----------|
-| `search` | No | runs free |
-| `send_email` | **Yes** | approve / edit / reject / respond |
-| `delete_file` | **Yes** | approve / reject (destructive — no editing) |
+| `search` | No | runs free (mocked) |
+| `scrape` | No | runs free — real web fetch via [Scrapling](https://github.com/D4Vinci/Scrapling) |
+| `create_pdf` | No | runs free — real PDF via fpdf2, saved to `output/` |
+| `create_docx` | No | runs free — real Word doc via python-docx, saved to `output/` |
+| `send_email` | **Yes** | approve / edit / reject / respond (mocked) |
+| `delete_file` | **Yes** | approve / reject — destructive, no editing (mocked) |
 
-All tool side effects are mocked (`[MOCK ...]` strings) — swap real implementations
-behind the same gates when ready.
+Only genuinely critical/outbound/destructive actions gate for approval. `search` /
+`send_email` / `delete_file` are mocked; `scrape` / `create_pdf` / `create_docx` are real.
 
 ## Setup
 
