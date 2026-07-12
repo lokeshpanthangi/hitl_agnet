@@ -11,7 +11,7 @@ human to approve / edit / reject / give feedback. Then resumes. Built on LangGra
 | Domain | Demo / learning (mocked tools) | Exercise every HITL path with zero real-world risk |
 | Agent lib | `deepagents.create_deep_agent` | Planning + virtual FS + subagents + native HITL, batteries included |
 | HITL | `approve / edit / reject / respond` | Library's built-in `allowed_decisions` — no custom protocol |
-| Model | `anthropic:claude-opus-4-8` | Latest, most capable Claude |
+| Model | **Ollama Cloud** via `ChatOllama` (`base_url="https://ollama.com"` + Bearer key) | No local GPU; frontier tool-calling. Default `gpt-oss:120b`. Use `/api` path, **not** `/v1` (breaks tool calls) |
 | Frontend (v1) | LangGraph **Agent Chat UI** | Renders interrupts natively → zero UI code to prove the loop |
 | Frontend (later) | Custom React + FastAPI | Only once the pattern is clear and Agent Chat UI is outgrown |
 | Checkpointer | `InMemorySaver` (dev) | Mandatory for HITL; swap to Sqlite/Postgres for persistence later |
@@ -41,58 +41,57 @@ the pending call with buttons → human decides → `Command(resume={"decisions"
 
 ## Checklist — A to Z
 
-### A. Repo + environment
-- [ ] `git init`, first commit (this plan)
-- [ ] Create GitHub repo, add remote, push
-- [ ] `python -m venv .venv` + activate
-- [ ] `requirements.txt`: `deepagents`, `langgraph-cli[inmem]`, `langchain`
-- [ ] `.env` with `ANTHROPIC_API_KEY=...` (gitignored)
-- [ ] `.gitignore`: `.venv/`, `.env`, `__pycache__/`, `node_modules/`
+### A. Repo + environment  (no venv — global install, Ollama Cloud)
+- [x] `git init`, first commit (this plan)
+- [x] Create GitHub repo, add remote, push
+- [ ] Prereq: Ollama Cloud API key from ollama.com/settings/keys → `.env` as `OLLAMA_API_KEY`
+- [ ] Global install: `pip install deepagents "langgraph-cli[inmem]" langchain langchain-ollama python-dotenv`
+- [ ] `requirements.txt`: freeze the exact versions installed
+- [ ] `.env` (gitignored): `OLLAMA_API_KEY=...` + `OLLAMA_MODEL=gpt-oss:120b`; commit `.env.example` template
+- [ ] `.gitignore`: `.env`, `__pycache__/`, `node_modules/`
 
-### B. Backend — tools
-- [ ] `backend/tools.py`: the 4 mocked tools above, each a `@tool`
-- [ ] Each mocked tool returns a clear string (e.g. `f"[MOCK] sent email to {to}"`)
+### B. Backend — tools  (`backend/agent/tools/`, one file each)
+- [x] `search.py`, `send_email.py`, `delete_file.py` — mocked `@tool`s (read_file = deepagents built-in)
+- [x] Each returns a clear `[MOCK ...]` string
 
-### C. Backend — agent
-- [ ] `backend/agent.py`: `create_deep_agent(model, tools, interrupt_on={...})`
-- [ ] Set `interrupt_on`: `send_email=True`, `delete_file={"allowed_decisions":["approve","reject"]}`, rest `False`
-- [ ] Short system `instructions` describing the assistant
+### C. Backend — agent  (`backend/agent/graph.py`)
+- [x] `build_agent()` → `create_deep_agent(model, tools, system_prompt, interrupt_on, checkpointer)`
+- [x] `interrupt_on` in `core/hitl.py`: `send_email=True`, `delete_file` approve/reject; rest run free
+- [x] `system_prompt` describing safe vs critical tools
+- [x] `agent = build_agent()` exported for `langgraph dev`
+- [x] Smoke test: builds offline → `CompiledStateGraph`
 
 ### D. HITL wiring
-- [ ] Confirm checkpointer path (server provides it under `langgraph dev`; local runs use `InMemorySaver`)
-- [ ] `backend/main.py` local CLI loop: invoke → on interrupt print pending call → read decision → `Command(resume=...)` — sanity check before any UI
+- [x] Checkpointer path: `langgraph dev` injects its own; `main.py` uses `InMemorySaver`
+- [x] `backend/main.py` CLI loop: invoke → on `__interrupt__` show action → decide → `Command(resume=...)`
+- [ ] Confirm live interrupt payload shape + `respond` schema on first run with a real key
 
 ### E. Self-check (the ONE runnable check)
-- [ ] `test_hitl.py`: assert calling `send_email` produces an interrupt, and each of approve / reject / edit / respond resumes without error
+- [x] `test_hitl.py`: pause on `send_email` → approve → resume → tool ran (green vs live cloud)
 
 ### F. LangGraph server
-- [ ] `langgraph.json` pointing at the exported graph in `backend/agent.py`
-- [ ] `langgraph dev` runs, graph loads, `/threads` reachable
+- [x] `langgraph.json` → `backend/agent/graph.py:agent` as `hitl_agent`
+- [x] `langgraph dev` runs on :2024, graph loads, health ok
 
-### G. Frontend — Agent Chat UI
-- [ ] Clone `langchain-ai/agent-chat-ui` (or `npx`)
-- [ ] Point it at local `langgraph dev` URL + graph id
-- [ ] Load page, start a thread
+### G. Frontend — custom React UI  (upgraded from Agent Chat UI plan)
+- [x] Vite + React + `useStream` hook (`@langchain/langgraph-sdk` + `@langchain/core` peer dep)
+- [x] `App.jsx`: chat, streaming, approval card driven by `allowed_decisions`
+- [x] Dark theme, tool chips, edit form, reject/feedback notes
 
-### H. End-to-end — prove every path
-- [ ] Prompt that triggers `send_email` → **approve** → runs
-- [ ] Same → **edit** args → runs with edited args
-- [ ] Same → **reject** + message → agent adapts
-- [ ] Same → **respond** (feedback) → agent continues with feedback
-- [ ] Prompt that triggers `delete_file` → **reject** → skipped; **approve** → runs
-- [ ] Confirm ungated `search` / `read_file` run with **no** pause
+### H. End-to-end — prove every path (all verified live in the UI)
+- [x] `send_email` → **approve** → ran
+- [x] `send_email` → **edit** subject → ran with edited args
+- [x] `delete_file` → **reject** + reason → agent adapted, file kept
+- [x] `send_email` → **respond** (feedback) → agent redrafted honoring it, paused again
+- [x] `delete_file` card shows only approve/reject (allowed_decisions respected)
+- [x] Streaming confirmed (text grows incrementally in DOM)
 
 ### I. Docs
-- [ ] `README.md`: what it is, setup, run backend, run UI, how to trigger each HITL path
+- [x] Root `README.md` + `frontend/README.md`
 
-### Z. Later / YAGNI (do NOT build day 1)
-- [ ] Custom React + FastAPI frontend
+### Z. Later / YAGNI
+- [x] ~~Custom React frontend~~ — built (useStream, no FastAPI needed; `langgraph dev` is the API)
 - [ ] Persistent checkpointer (Sqlite/Postgres)
 - [ ] Real tools (real email/file) behind the same gates
 - [ ] Subagents with their own `interrupt_on`
 - [ ] Auth / multi-user
-
----
-
-**Skipped now:** all of section Z, plus the custom frontend — Agent Chat UI proves the
-loop with zero UI code. Add the custom skin only once the pattern is validated end to end.
