@@ -12,17 +12,9 @@ from langgraph.types import Command
 
 TOOL_NAMES = ("search", "scrape", "send_email", "delete_file", "create_pdf", "create_docx")
 
-DEFAULT_GATES = {
-    "search": False,
-    "scrape": False,
-    "send_email": True,
-    "delete_file": True,
-    "create_pdf": False,
-    "create_docx": False,
-}
+DEFAULT_GATES = {name: True for name in TOOL_NAMES}
 
 _FULL = ["approve", "edit", "reject", "respond"]
-_DESTRUCTIVE = ["approve", "reject"]
 
 
 def _gate(tool_name: str):
@@ -32,16 +24,13 @@ def _gate(tool_name: str):
         except RuntimeError:
             cfg = {}
         gates = cfg.get("hitl_gates") or DEFAULT_GATES
-        return bool(gates.get(tool_name, DEFAULT_GATES.get(tool_name, False)))
+        return bool(gates.get(tool_name, DEFAULT_GATES.get(tool_name, True)))
 
     return when
 
 
 INTERRUPT_ON = {
-    name: {
-        "allowed_decisions": _DESTRUCTIVE if name == "delete_file" else _FULL,
-        "when": _gate(name),
-    }
+    name: {"allowed_decisions": _FULL, "when": _gate(name)}
     for name in TOOL_NAMES
 }
 

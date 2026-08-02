@@ -6,12 +6,12 @@ const API_URL = "http://127.0.0.1:8000";
 const GATES_KEY = "hitl_gates";
 
 const DEFAULT_GATES = {
-  search: false,
-  scrape: false,
+  search: true,
+  scrape: true,
   send_email: true,
   delete_file: true,
-  create_pdf: false,
-  create_docx: false,
+  create_pdf: true,
+  create_docx: true,
 };
 
 const TOOL_LABELS = {
@@ -135,20 +135,7 @@ function MessageRow({ m }) {
   }
 
   if (m.type === "tool") {
-    if (!m.content) return null;
-    return (
-      <Row side="left" avatar="⤷" avatarCls="tool">
-        {m.name && (
-          <div className="calls">
-            <span className="call">
-              <span className="call-dot" />
-              {m.name}
-            </span>
-          </div>
-        )}
-        <pre className="tool-out">{m.content}</pre>
-      </Row>
-    );
+    return null; // keep tool_call chips only — hide raw tool results
   }
 
   if (m.type === "ai") {
@@ -377,25 +364,34 @@ function EmptyState({ onPick }) {
   );
 }
 
-function HitlSettings({ gates, onChange, open, onClose }) {
-  if (!open) return null;
+function Sidebar({ gates, onChange, status, statusLabel, onClose }) {
+  const gatedCount = Object.values(gates).filter(Boolean).length;
   return (
-    <div className="settings-backdrop" onClick={onClose}>
-      <div
-        className="settings-panel in"
-        onClick={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-label="HITL settings"
-      >
-        <div className="settings-head">
-          <div>
-            <h3>HITL gates</h3>
-            <p>Pause for approval before each tool runs</p>
+    <aside className="sidebar">
+      <div className="sidebar-top">
+        <div className="brand">
+          <span className="brand-mark">⏸</span>
+          <div className="brand-txt">
+            <h1>HITL Agent</h1>
+            <span className="brand-sub">asks before it acts</span>
           </div>
-          <button className="settings-close" onClick={onClose} aria-label="Close">
-            ✕
-          </button>
         </div>
+        <button type="button" className="sidebar-toggle" onClick={onClose} aria-label="Close sidebar" title="Close sidebar">
+          «
+        </button>
+      </div>
+
+      <div className={`status ${status}`}>
+        <span className="status-dot" />
+        {statusLabel}
+      </div>
+
+      <div className="sidebar-section">
+        <div className="sidebar-section-head">
+          <h3>HITL gates</h3>
+          <span className="sidebar-count">{gatedCount} on</span>
+        </div>
+        <p className="sidebar-hint">Pause before tool runs</p>
         <ul className="gate-list">
           {Object.keys(DEFAULT_GATES).map((name) => (
             <li key={name} className="gate-row">
@@ -415,7 +411,7 @@ function HitlSettings({ gates, onChange, open, onClose }) {
           ))}
         </ul>
       </div>
-    </div>
+    </aside>
   );
 }
 
@@ -428,13 +424,27 @@ export default function App() {
   const [interrupt, setInterrupt] = useState(null);
   const [error, setError] = useState(null);
   const [gates, setGates] = useState(loadGates);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    try {
+      return localStorage.getItem("hitl_sidebar") !== "0";
+    } catch {
+      return true;
+    }
+  });
   const endRef = useRef(null);
   const aiIdRef = useRef(null);
 
   const setGatesPersist = (next) => {
     setGates(next);
     localStorage.setItem(GATES_KEY, JSON.stringify(next));
+  };
+
+  const toggleSidebar = () => {
+    setSidebarOpen((open) => {
+      const next = !open;
+      localStorage.setItem("hitl_sidebar", next ? "1" : "0");
+      return next;
+    });
   };
 
   useEffect(() => {
@@ -497,16 +507,8 @@ export default function App() {
       return;
     }
     if (ev.type === "tool") {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `tool-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          type: "tool",
-          name: ev.name,
-          content: ev.text || "",
-        },
-      ]);
-      aiIdRef.current = null; // next AI tokens start a new bubble after tools
+      // results stay server-side for the agent; UI only shows tool_call chips
+      aiIdRef.current = null;
       return;
     }
     if (ev.type === "interrupt") {
@@ -590,104 +592,95 @@ export default function App() {
 
   const status = interrupt ? "await" : loading ? "busy" : "idle";
   const statusLabel = { await: "awaiting you", busy: "working", idle: "ready" }[status];
-  const gatedCount = Object.values(gates).filter(Boolean).length;
 
   return (
-    <div className="app">
+    <div className={`app ${sidebarOpen ? "sidebar-open" : "sidebar-closed"}`}>
       <Backdrop />
 
-      <header>
-        <div className="brand">
-          <span className="brand-mark">⏸</span>
-          <div className="brand-txt">
-            <h1>HITL Agent</h1>
-            <span className="brand-sub">asks before it acts</span>
-          </div>
-        </div>
-        <div className="header-actions">
+      {sidebarOpen && (
+        <Sidebar
+          gates={gates}
+          onChange={setGatesPersist}
+          status={status}
+          statusLabel={statusLabel}
+          onClose={toggleSidebar}
+        />
+      )}
+
+      <div className="stage">
+        {!sidebarOpen && (
           <button
-            className={`settings-btn ${settingsOpen ? "open" : ""}`}
-            onClick={() => setSettingsOpen(true)}
-            aria-label="HITL settings"
-            title="HITL settings"
+            type="button"
+            className="sidebar-open-btn"
+            onClick={toggleSidebar}
+            aria-label="Open sidebar"
+            title="Open sidebar"
           >
-            <span className="settings-glyph">⚙</span>
-            <span className="settings-count">{gatedCount}</span>
+            »
           </button>
-          <div className={`status ${status}`}>
-            <span className="status-dot" />
-            {statusLabel}
-          </div>
-        </div>
-      </header>
-
-      <HitlSettings
-        gates={gates}
-        onChange={setGatesPersist}
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-      />
-
-      <main>
-        {messages.length === 0 && !loading ? (
-          <EmptyState onPick={setInput} />
-        ) : (
-          <div className="chat">
-            {displayMessages.map((m) => (
-              <MessageRow key={m.id} m={m} />
-            ))}
-
-            {showLoader && (
-              <Row side="left" avatar="◆" avatarCls="agent">
-                <div className="bubble agent">
-                  <TypingLoader label="Working" />
-                </div>
-              </Row>
-            )}
-
-            {interrupt && (
-              <ApprovalPanel
-                key={JSON.stringify(interrupt.action_requests)}
-                value={interrupt}
-                onResume={resume}
-              />
-            )}
-
-            {error && (
-              <Row side="left" avatar="!" avatarCls="tool err-avatar">
-                <pre className="tool-out err">{error}</pre>
-              </Row>
-            )}
-            <div ref={endRef} />
-          </div>
         )}
-      </main>
 
-      <footer>
-        <div className="composer">
-          <span className="composer-prompt">›</span>
-          <textarea
-            rows={1}
-            placeholder="Give the agent a task…"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                send();
-              }
-            }}
-          />
-          <button
-            className="send"
-            onClick={send}
-            disabled={loading || !input.trim()}
-            aria-label="Send"
-          >
-            <span>↵</span>
-          </button>
-        </div>
-      </footer>
+        <main>
+          {messages.length === 0 && !loading ? (
+            <EmptyState onPick={setInput} />
+          ) : (
+            <div className="chat">
+              {displayMessages.map((m) => (
+                <MessageRow key={m.id} m={m} />
+              ))}
+
+              {showLoader && (
+                <Row side="left" avatar="◆" avatarCls="agent">
+                  <div className="bubble agent">
+                    <TypingLoader label="Working" />
+                  </div>
+                </Row>
+              )}
+
+              {interrupt && (
+                <ApprovalPanel
+                  key={JSON.stringify(interrupt.action_requests)}
+                  value={interrupt}
+                  onResume={resume}
+                />
+              )}
+
+              {error && (
+                <Row side="left" avatar="!" avatarCls="tool err-avatar">
+                  <pre className="tool-out err">{error}</pre>
+                </Row>
+              )}
+              <div ref={endRef} />
+            </div>
+          )}
+        </main>
+
+        <footer>
+          <div className="composer">
+            <span className="composer-prompt">›</span>
+            <textarea
+              rows={1}
+              placeholder="Give the agent a task…"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  send();
+                }
+              }}
+            />
+            <button
+              className="send"
+              onClick={send}
+              disabled={loading || !input.trim()}
+              aria-label="Send"
+            >
+              <span>↵</span>
+            </button>
+          </div>
+        </footer>
+      </div>
     </div>
   );
 }
