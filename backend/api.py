@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse, StreamingResponse
 from langchain_core.messages import AIMessageChunk, ToolMessage
 from langgraph.types import Command
 from pydantic import BaseModel, Field
@@ -14,6 +16,9 @@ from backend.core.hitl import DEFAULT_GATES
 
 router = APIRouter()
 agent = None
+
+OUT_DIR = Path("output").resolve()
+_FILE_NAME_RE = re.compile(r"([\w.-]+\.(?:pdf|docx))", re.IGNORECASE)
 
 
 def init_agent(built) -> None:
@@ -93,6 +98,15 @@ def _interrupt_payload(config: dict) -> dict | None:
     return None
 
 
+def _file_event_from_tool(name: str, text: str) -> dict | None:
+    if name not in ("create_pdf", "create_docx") and "Created PDF" not in (text or "") and "Created Word" not in (text or ""):
+        return None
+    m = _FILE_NAME_RE.search(text or "")
+    if not m:
+        return None
+    return {"type": "file", "name": m.group(1)}
+
+
 async def _event_stream(run_input: Any, config: dict):
     prev_reasoning = ""
     try:
@@ -123,11 +137,12 @@ async def _event_stream(run_input: Any, config: dict):
                         if name:
                             yield _sse({"type": "tool_call", "name": name})
                 elif isinstance(msg, ToolMessage) or getattr(msg, "type", None) == "tool":
-                    yield _sse({
-                        "type": "tool",
-                        "name": getattr(msg, "name", None) or "",
-                        "text": _text_of(getattr(msg, "content", None)),
-                    })
+                    tool_name = getattr(msg, "name", None) or ""
+                    tool_text = _text_of(getattr(msg, "content", None))
+                    yield _sse({"type": "tool", "name": tool_name, "text": tool_text})
+                    file_ev = _file_event_from_tool(tool_name, tool_text)
+                    if file_ev:
+                        yield _sse(file_ev)
 
             elif mode == "updates" and isinstance(data, dict):
                 for node_out in data.values():
@@ -135,11 +150,12 @@ async def _event_stream(run_input: Any, config: dict):
                         continue
                     for msg in node_out.get("messages") or []:
                         if isinstance(msg, ToolMessage) or getattr(msg, "type", None) == "tool":
-                            yield _sse({
-                                "type": "tool",
-                                "name": getattr(msg, "name", None) or "",
-                                "text": _text_of(getattr(msg, "content", None)),
-                            })
+                            tool_name = getattr(msg, "name", None) or ""
+                            tool_text = _text_of(getattr(msg, "content", None))
+                            yield _sse({"type": "tool", "name": tool_name, "text": tool_text})
+                            file_ev = _file_event_from_tool(tool_name, tool_text)
+                            if file_ev:
+                                yield _sse(file_ev)
 
         interrupt = _interrupt_payload(config)
         if interrupt:
@@ -152,6 +168,22 @@ async def _event_stream(run_input: Any, config: dict):
 @router.get("/health")
 def health():
     return {"ok": True}
+
+
+@router.get("/files/{filename}")
+def download_file(filename: str):
+    """Serve a generated PDF/DOCX from output/ (basename only — no path traversal)."""
+    safe = Path(filename).name
+    if safe != filename or not _FILE_NAME_RE.fullmatch(safe):
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    OUT_DIR.mkdir(exist_ok=True)
+    path = (OUT_DIR / safe).resolve()
+    if not str(path).startswith(str(OUT_DIR)) or not path.is_file():
+        raise HTTPException(status_code=404, detail="File not found")
+    media = "application/pdf" if safe.lower().endswith(".pdf") else (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+    return FileResponse(path, media_type=media, filename=safe)
 
 
 @router.post("/chat/stream")

@@ -97,12 +97,59 @@ function Row({ side, avatar, avatarCls, children }) {
   );
 }
 
-function AgentText({ text, streaming }) {
+function FileCard({ name }) {
+  const kind = name.toLowerCase().endsWith(".pdf") ? "PDF" : "DOCX";
+  const url = `${API_URL}/files/${encodeURIComponent(name)}`;
   return (
-    <div className="md">
-      <Markdown remarkPlugins={[remarkGfm]}>{text}</Markdown>
-      {streaming && <span className="caret" />}
-    </div>
+    <a className="file-card" href={url} download={name} target="_blank" rel="noreferrer">
+      <span className={`file-badge ${kind.toLowerCase()}`}>{kind}</span>
+      <span className="file-meta">
+        <span className="file-name">{name}</span>
+        <span className="file-action">Download</span>
+      </span>
+    </a>
+  );
+}
+
+const FILE_PATH_RE = /(?:output[\\/]+)?([\w.-]+\.(?:pdf|docx))/gi;
+
+function extractFileNames(text) {
+  if (!text) return [];
+  const names = [];
+  for (const m of text.matchAll(FILE_PATH_RE)) names.push(m[1]);
+  return [...new Set(names)];
+}
+
+function stripFilePaths(text) {
+  if (!text) return text;
+  return text
+    .replace(/(?:Here is the (?:PDF|Word(?: doc(?:ument)?)?) you requested:\s*)?(?:output[\\/]+)?[\w.-]+\.(?:pdf|docx)\.?/gi, "")
+    .replace(/Created (?:PDF|Word doc):\s*(?:output[\\/]+)?[\w.-]+\.(?:pdf|docx)/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function AgentText({ text, streaming, files }) {
+  const fromText = extractFileNames(text);
+  const allFiles = [...new Set([...(files || []), ...fromText])];
+  const cleaned = stripFilePaths(text);
+  return (
+    <>
+      {cleaned && (
+        <div className="md">
+          <Markdown remarkPlugins={[remarkGfm]}>{cleaned}</Markdown>
+          {streaming && <span className="caret" />}
+        </div>
+      )}
+      {allFiles.length > 0 && (
+        <div className="file-list">
+          {allFiles.map((name) => (
+            <FileCard key={name} name={name} />
+          ))}
+        </div>
+      )}
+      {!cleaned && streaming && allFiles.length === 0 && <span className="caret" />}
+    </>
   );
 }
 
@@ -142,7 +189,8 @@ function MessageRow({ m }) {
     const hasThink = !!m.thinking;
     const hasText = !!m.content;
     const hasCalls = (m.tool_calls?.length ?? 0) > 0;
-    if (!hasThink && !hasText && !hasCalls) return null;
+    const hasFiles = (m.files?.length ?? 0) > 0;
+    if (!hasThink && !hasText && !hasCalls && !hasFiles) return null;
     return (
       <Row side="left" avatar="◆" avatarCls="agent">
         {hasThink && (
@@ -165,7 +213,12 @@ function MessageRow({ m }) {
         )}
         {hasText && (
           <div className="bubble agent">
-            <AgentText text={m.content} streaming={!!m.streaming} />
+            <AgentText text={m.content} streaming={!!m.streaming} files={m.files} />
+          </div>
+        )}
+        {!hasText && (m.files?.length ?? 0) > 0 && (
+          <div className="bubble agent">
+            <AgentText text="" streaming={false} files={m.files} />
           </div>
         )}
       </Row>
@@ -424,6 +477,7 @@ export default function App() {
   const [interrupt, setInterrupt] = useState(null);
   const [error, setError] = useState(null);
   const [gates, setGates] = useState(loadGates);
+  const [queue, setQueue] = useState([]);
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     try {
       return localStorage.getItem("hitl_sidebar") !== "0";
@@ -433,6 +487,10 @@ export default function App() {
   });
   const endRef = useRef(null);
   const aiIdRef = useRef(null);
+  const interruptRef = useRef(null);
+  const queueRef = useRef([]);
+  const gatesRef = useRef(gates);
+  gatesRef.current = gates;
 
   const setGatesPersist = (next) => {
     setGates(next);
@@ -469,6 +527,7 @@ export default function App() {
         thinkingLive: false,
         thinkingCollapsed: false,
         tool_calls: [],
+        files: [],
         streaming: true,
       },
     ]);
@@ -511,7 +570,17 @@ export default function App() {
       aiIdRef.current = null;
       return;
     }
+    if (ev.type === "file") {
+      const id = ensureAi();
+      patchAi(id, (m) => {
+        const files = m.files || [];
+        if (files.includes(ev.name)) return m;
+        return { ...m, files: [...files, ev.name] };
+      });
+      return;
+    }
     if (ev.type === "interrupt") {
+      interruptRef.current = ev.value;
       setInterrupt(ev.value);
       return;
     }
@@ -532,10 +601,15 @@ export default function App() {
     }
   };
 
+  const setQueuePersist = (next) => {
+    queueRef.current = next;
+    setQueue(next);
+  };
+
   const runStream = async (url, body) => {
     setLoading(true);
     setError(null);
-    setInterrupt(null);
+    // don't clear interrupt here for resume path — caller clears it
     aiIdRef.current = null;
     try {
       const res = await fetch(url, {
@@ -552,27 +626,49 @@ export default function App() {
         const id = aiIdRef.current;
         patchAi(id, (m) => ({ ...m, streaming: false, thinkingLive: false }));
       }
+      // drain queue only when idle (no pending HITL card)
+      if (!interruptRef.current && queueRef.current.length > 0) {
+        const [next, ...rest] = queueRef.current;
+        setQueuePersist(rest);
+        startUserMessage(next);
+      }
     }
+  };
+
+  const startUserMessage = (text) => {
+    interruptRef.current = null;
+    setInterrupt(null);
+    setMessages((prev) => [...prev, { id: `h-${Date.now()}`, type: "human", content: text }]);
+    runStream(`${API_URL}/chat/stream`, {
+      thread_id: threadId,
+      message: text,
+      hitl_gates: gatesRef.current,
+    });
   };
 
   const send = () => {
     const text = input.trim();
-    if (!text || loading) return;
-    setMessages((prev) => [...prev, { id: `h-${Date.now()}`, type: "human", content: text }]);
+    if (!text) return;
     setInput("");
-    runStream(`${API_URL}/chat/stream`, {
-      thread_id: threadId,
-      message: text,
-      hitl_gates: gates,
-    });
+    // busy or awaiting HITL → queue only, never parallel send
+    if (loading || interrupt) {
+      setQueuePersist([...queueRef.current, text]);
+      return;
+    }
+    startUserMessage(text);
+  };
+
+  const removeQueued = (i) => {
+    setQueuePersist(queueRef.current.filter((_, idx) => idx !== i));
   };
 
   const resume = (resumeVal) => {
+    interruptRef.current = null;
     setInterrupt(null);
     runStream(`${API_URL}/chat/resume`, {
       thread_id: threadId,
       decisions: resumeVal.decisions,
-      hitl_gates: gates,
+      hitl_gates: gatesRef.current,
     });
   };
 
@@ -621,7 +717,7 @@ export default function App() {
         )}
 
         <main>
-          {messages.length === 0 && !loading ? (
+          {messages.length === 0 && !loading && queue.length === 0 ? (
             <EmptyState onPick={setInput} />
           ) : (
             <div className="chat">
@@ -655,12 +751,36 @@ export default function App() {
           )}
         </main>
 
-        <footer>
-          <div className="composer">
+        <div className="composer-dock">
+          {queue.length > 0 && (
+            <div className="queue-strip">
+              <span className="queue-label">Queued · {queue.length}</span>
+              <ul className="queue-list">
+                {queue.map((q, i) => (
+                  <li key={`${i}-${q.slice(0, 12)}`} className="queue-item">
+                    <span className="queue-text">{q}</span>
+                    <button
+                      type="button"
+                      className="queue-remove"
+                      onClick={() => removeQueued(i)}
+                      aria-label="Remove from queue"
+                    >
+                      ✕
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className={`composer ${loading || interrupt ? "queued-mode" : ""}`}>
             <span className="composer-prompt">›</span>
             <textarea
               rows={1}
-              placeholder="Give the agent a task…"
+              placeholder={
+                loading || interrupt
+                  ? "Agent busy — Enter queues your message…"
+                  : "Give the agent a task…"
+              }
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
@@ -673,13 +793,14 @@ export default function App() {
             <button
               className="send"
               onClick={send}
-              disabled={loading || !input.trim()}
-              aria-label="Send"
+              disabled={!input.trim()}
+              aria-label={loading || interrupt ? "Queue message" : "Send"}
+              title={loading || interrupt ? "Queue" : "Send"}
             >
-              <span>↵</span>
+              <span>{loading || interrupt ? "+" : "↵"}</span>
             </button>
           </div>
-        </footer>
+        </div>
       </div>
     </div>
   );

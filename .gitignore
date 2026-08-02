@@ -4,3 +4,5 @@ node_modules/
 *.pyc
 .langgraph_api/
 output/
+Video_recorded/
+Video_recorded.mp4
