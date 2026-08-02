@@ -25,12 +25,22 @@ SYSTEM_PROMPT = (
 )
 
 
+def _reasoning():
+    raw = os.environ.get("OLLAMA_REASONING", "low").strip().lower()
+    if raw in ("true", "1", "yes"):
+        return True
+    if raw in ("false", "0", "no"):
+        return False
+    return raw  # low | medium | high for gpt-oss
+
+
 def build_agent(checkpointer=None):
     model = ChatOllama(
         model=os.environ.get("OLLAMA_MODEL", "gpt-oss:120b"),
         base_url="https://ollama.com",  # Ollama Cloud; native /api path keeps tool-calling intact
         client_kwargs={"headers": {"Authorization": f"Bearer {os.environ.get('OLLAMA_API_KEY', '')}"}},
         temperature=0,
+        reasoning=_reasoning(),
     )
     return create_deep_agent(
         model=model,

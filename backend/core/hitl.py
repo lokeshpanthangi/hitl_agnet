@@ -4,14 +4,45 @@ deepagents' `interrupt_on` IS the human-in-the-loop mechanism. This module holds
 config in one place, plus tiny helpers that build the `Command(resume=...)` payloads so
 callers (CLI, API) don't repeat the decision schema.
 
-Tools NOT listed in INTERRUPT_ON run without pausing (e.g. `search`, deepagents' built-in
-`read_file`). Listed tools pause and wait for a human decision.
+All custom tools are listed in INTERRUPT_ON. Each has a `when` predicate that reads
+`configurable.hitl_gates` from the run config (UI toggles). Missing config → DEFAULT_GATES.
 """
+from langgraph.config import get_config
 from langgraph.types import Command
 
+TOOL_NAMES = ("search", "scrape", "send_email", "delete_file", "create_pdf", "create_docx")
+
+DEFAULT_GATES = {
+    "search": False,
+    "scrape": False,
+    "send_email": True,
+    "delete_file": True,
+    "create_pdf": False,
+    "create_docx": False,
+}
+
+_FULL = ["approve", "edit", "reject", "respond"]
+_DESTRUCTIVE = ["approve", "reject"]
+
+
+def _gate(tool_name: str):
+    def when(_req) -> bool:
+        try:
+            cfg = get_config().get("configurable", {}) or {}
+        except RuntimeError:
+            cfg = {}
+        gates = cfg.get("hitl_gates") or DEFAULT_GATES
+        return bool(gates.get(tool_name, DEFAULT_GATES.get(tool_name, False)))
+
+    return when
+
+
 INTERRUPT_ON = {
-    "send_email": True,  # full: approve / edit / reject / respond
-    "delete_file": {"allowed_decisions": ["approve", "reject"]},  # destructive: no editing
+    name: {
+        "allowed_decisions": _DESTRUCTIVE if name == "delete_file" else _FULL,
+        "when": _gate(name),
+    }
+    for name in TOOL_NAMES
 }
 
 

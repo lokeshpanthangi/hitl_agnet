@@ -1,6 +1,6 @@
 """Local CLI to exercise the HITL loop without a frontend.
 
-Run from the repo root:  python -m backend.main
+Run from the repo root:  python -m backend.cli
 Needs OLLAMA_API_KEY in .env. Type a task; when the agent hits a critical tool it pauses
 and asks you to approve / reject / edit.
 """
