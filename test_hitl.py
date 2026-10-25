@@ -13,16 +13,17 @@ def main():
     cfg = {"configurable": {"thread_id": "test"}}
 
     r = agent.invoke(
-        {"messages": [("user", "Send an email to bob@acme.com, subject Hi, body Hello")]}, cfg
+        {"messages": [("user", "Delete the file notes/old_draft.txt")]}, cfg
     )
     assert "__interrupt__" in r, "critical tool did NOT pause"
     payload = r["__interrupt__"][0].value
-    assert payload["action_requests"][0]["name"] == "send_email"
+    # delete_file is mocked, so approving it below has no side effects (send_email is real SMTP)
+    assert payload["action_requests"][0]["name"] == "delete_file"
     assert "approve" in payload["review_configs"][0]["allowed_decisions"]
 
     r2 = agent.invoke(approve(), cfg)
     assert "__interrupt__" not in r2, "approve did not resume"
-    assert any("[MOCK EMAIL]" in str(m.content) for m in r2["messages"]), "tool never ran"
+    assert any("[MOCK DELETE]" in str(m.content) for m in r2["messages"]), "tool never ran"
     print("HITL OK: paused, approved, resumed, tool ran")
 
 

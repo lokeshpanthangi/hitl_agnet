@@ -5,4 +5,6 @@ node_modules/
 .langgraph_api/
 output/
 Video_recorded/
-Video_recorded.mp4
+Video_recorded.mp4dist/
+.cursor/
+.claude/
